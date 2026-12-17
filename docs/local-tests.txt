@@ -1,0 +1,9 @@
+test_deterministic (test_data.DataTests.test_deterministic) ... ok
+test_sample_counts_and_split (test_data.DataTests.test_sample_counts_and_split) ... ok
+test_stable_event (test_data.DataTests.test_stable_event) ... ok
+test_uci_parser (test_data.DataTests.test_uci_parser) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.007s
+
+OK

@@ -1,0 +1,113 @@
+﻿name: energipredict
+x-worker: &worker
+  build: .
+  image: energipredict:local
+  env_file: .env
+  environment:
+    PGHOST: postgres
+    PGDATABASE: energy
+    PGUSER: energy
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    KAFKA_BOOTSTRAP: kafka:9092
+    CONNECT_URL: http://connect:8083
+  volumes:
+    - ./data:/app/data
+    - ./warehouse:/app/warehouse
+  depends_on:
+    postgres:
+      condition: service_healthy
+services:
+  postgres:
+    image: postgres:16
+    env_file: .env
+    environment:
+      POSTGRES_USER: energy
+      POSTGRES_DB: energy
+    command: [postgres, -c, wal_level=logical, -c, max_replication_slots=10, -c, max_wal_senders=10]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+      - ./infra/schema.sql:/schema.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U energy -d energy']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  zookeeper:
+    image: quay.io/debezium/zookeeper:2.7
+  kafka:
+    image: quay.io/debezium/kafka:2.7
+    environment:
+      ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    depends_on: [zookeeper]
+    volumes: [kafkadata:/kafka/data]
+  connect:
+    image: quay.io/debezium/connect:2.7
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: energy-connect
+      CONFIG_STORAGE_TOPIC: energy_connect_configs
+      OFFSET_STORAGE_TOPIC: energy_connect_offsets
+      STATUS_STORAGE_TOPIC: energy_connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER_SCHEMAS_ENABLE: 'false'
+      VALUE_CONVERTER_SCHEMAS_ENABLE: 'false'
+    depends_on: [kafka, postgres]
+    ports: ['127.0.0.1:8083:8083']
+  mlflow:
+    <<: *worker
+    command: [mlflow, server, --host, 0.0.0.0, --port, '5000', --backend-store-uri, 'sqlite:////app/warehouse/mlflow.db', --serve-artifacts, --artifacts-destination, /app/warehouse/mlartifacts]
+    ports: ['127.0.0.1:5000:5000']
+  worker:
+    <<: *worker
+    command: [uvicorn, src.api:app, --host, 0.0.0.0, --port, '8000']
+    ports: ['127.0.0.1:8000:8000']
+  stream:
+    <<: *worker
+    command: [python, -m, src.stream]
+    profiles: [live]
+    depends_on: [postgres, connect]
+    restart: on-failure
+  dashboard:
+    <<: *worker
+    command: [streamlit, run, src/dashboard.py, --server.address=0.0.0.0, --server.headless=true]
+    ports: ['127.0.0.1:18501:8501']
+  grafana:
+    image: grafana/grafana:11.3.0
+    env_file: .env
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ['127.0.0.1:3000:3000']
+    depends_on: [postgres]
+  airflow:
+    image: apache/airflow:2.10.5-python3.11
+    env_file: .env
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'false'
+    volumes:
+      - airflowdata:/opt/airflow
+      - ./airflow/dags:/opt/airflow/dags:ro
+    command: ['bash', '-c', 'airflow db migrate && (airflow users create --username admin --password "$$AIRFLOW_PASSWORD" --firstname Energy --lastname Admin --role Admin --email admin@example.invalid || true) && (airflow scheduler & exec airflow webserver)']
+    ports: ['127.0.0.1:18080:8080']
+    depends_on: [worker]
+volumes:
+  pgdata:
+  kafkadata:
+  grafanadata:
+  airflowdata:
+
+
+

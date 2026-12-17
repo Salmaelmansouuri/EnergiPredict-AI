@@ -1,0 +1,7 @@
+.env
+.git
+__pycache__
+**/__pycache__
+data/
+warehouse/
+docs/

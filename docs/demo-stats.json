@@ -1,0 +1,10 @@
+{
+  "historical_rows": 51840,
+  "replay_rows": 1152,
+  "meters": 12,
+  "historical_kwh": 47735.19,
+  "peak_individual_kw": 7.1937,
+  "hours": 1080,
+  "peak_hour_kwh": 66.84,
+  "dataset": "synthetic; descriptive results, not Spark ML metrics"
+}
